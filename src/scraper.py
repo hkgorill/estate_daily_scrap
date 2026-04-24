@@ -8,6 +8,7 @@ src/scraper.py
   - tm= URL 파라미터로 거래 유형을 필터링하고, 브라우저의 API 응답을 인터셉트한다.
   - isMoreData=True인 경우 스크롤 페이지네이션으로 전체 건수를 집계한다.
   - 단지 1개당 브라우저 1개를 열고, 거래 유형별로 별도 페이지를 사용한다.
+  - 네트워크 오류 시 최대 MAX_RETRIES 회 재시도한다.
 """
 import asyncio
 import logging
@@ -34,7 +35,10 @@ BROWSER_CONTEXT_OPTIONS = {
 }
 
 BASE_COMPLEX_URL = "https://new.land.naver.com/complexes/{complex_id}"
-MAX_SCROLL_PAGES = 50  # 안전 상한 (1,000건)
+MAX_SCROLL_PAGES = 50   # 안전 상한 (1,000건)
+PAGE_TIMEOUT_MS = 60000  # 60초 (GitHub Actions 네트워크 지연 대응)
+MAX_RETRIES = 3          # 네트워크 오류 시 재시도 횟수
+RETRY_DELAY_S = 5        # 재시도 간격(초)
 
 
 @dataclass
@@ -87,11 +91,13 @@ async def _count_articles_by_trade(
 
     page.on("response", on_response)
 
+    # ms=0,0 대신 실제 좌표를 사용하지 않아도 단지 ID 기반으로 API가 호출된다.
+    # 단, 빈 좌표보다 실제 서울 중심부 좌표를 쓰면 타임아웃 가능성이 줄어든다.
     url = (
         BASE_COMPLEX_URL.format(complex_id=complex_id)
-        + f"?ms=0,0,17&a=APT%3AABYG%3AJGC&e=RETAIL&tm={trade_param}"
+        + f"?ms=37.5,127.0,17&a=APT%3AABYG%3AJGC&e=RETAIL&tm={trade_param}"
     )
-    await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    await page.goto(url, wait_until="domcontentloaded", timeout=PAGE_TIMEOUT_MS)
     await page.wait_for_timeout(3000)
 
     scroll_count = 0
@@ -117,8 +123,8 @@ async def scrape_complex(complex_id: str, complex_name: str) -> ComplexResult:
     """
     단지 ID와 이름을 받아 매매/전세/월세 건수를 담은 ComplexResult를 반환한다.
 
-    거래 유형별로 별도의 페이지를 생성하여 순차적으로 수집한다.
-    (브라우저 1개 + 페이지 3개 = 세션 재사용으로 불필요한 재인증 방지)
+    - 브라우저 1개 + 페이지 3개로 세션을 재사용한다.
+    - 각 거래 유형별로 최대 MAX_RETRIES 회 재시도한다.
     """
     counts: dict[str, int] = {}
 
@@ -127,17 +133,33 @@ async def scrape_complex(complex_id: str, complex_name: str) -> ComplexResult:
         context = await browser.new_context(**BROWSER_CONTEXT_OPTIONS)
 
         for trade_param, trade_name in TRADE_TYPES:
-            page = await context.new_page()
-            try:
-                count = await _count_articles_by_trade(
-                    page, complex_id, trade_param, trade_name
+            last_error: Exception | None = None
+
+            for attempt in range(1, MAX_RETRIES + 1):
+                page = await context.new_page()
+                try:
+                    count = await _count_articles_by_trade(
+                        page, complex_id, trade_param, trade_name
+                    )
+                    counts[trade_name] = count
+                    last_error = None
+                    break  # 성공 시 재시도 루프 탈출
+                except Exception as e:
+                    last_error = e
+                    logger.warning(
+                        "[%s] %s 수집 실패 (시도 %d/%d): %s",
+                        complex_id, trade_name, attempt, MAX_RETRIES, type(e).__name__,
+                    )
+                    if attempt < MAX_RETRIES:
+                        await asyncio.sleep(RETRY_DELAY_S * attempt)
+                finally:
+                    await page.close()
+
+            if last_error is not None:
+                logger.error(
+                    "[%s] %s 최종 실패: %s", complex_id, trade_name, last_error
                 )
-                counts[trade_name] = count
-            except Exception as e:
-                logger.error("[%s] %s 수집 실패: %s", complex_id, trade_name, e)
                 counts[trade_name] = -1
-            finally:
-                await page.close()
 
         await browser.close()
 

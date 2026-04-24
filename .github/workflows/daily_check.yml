@@ -10,7 +10,7 @@ on:
 jobs:
   scrape-and-record:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60  # 단지 10개 × 재시도 3회 × 거래유형 3종 대응
 
     steps:
       - name: 코드 체크아웃
@@ -34,6 +34,12 @@ jobs:
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
         run: python main.py
 
-      - name: 실행 결과 요약 (실패 시에도 출력)
+      - name: 실행 결과 상태 출력
         if: always()
-        run: echo "워크플로우 종료 상태 ${{ job.status }}"
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            echo "✅ 스크래핑 및 Notion 기록 성공"
+          else
+            echo "❌ 실패. Actions 로그를 확인하세요."
+            echo "가능한 원인: Naver IP 차단 / GitHub Secrets 미설정 / Notion API 오류"
+          fi

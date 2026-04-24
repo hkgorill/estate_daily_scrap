@@ -50,7 +50,11 @@ async def main() -> None:
     logger.info("\n[Step 2] 수집 결과 요약:")
     logger.info("%-20s %6s %6s %6s", "단지명", "매매", "전세", "월세")
     logger.info("-" * 42)
+    success_count = 0
     for r in results:
+        is_ok = r.매매 >= 0 or r.전세 >= 0 or r.월세 >= 0
+        if is_ok:
+            success_count += 1
         logger.info(
             "%-20s %6s %6s %6s",
             r.complex_name,
@@ -59,12 +63,22 @@ async def main() -> None:
             str(r.월세) if r.월세 >= 0 else "오류",
         )
 
-    # 3. Notion 기록
+    # 3. Notion 기록 (스크래핑이 전부 실패해도 시도)
     logger.info("\n[Step 3] Notion DB 기록 시작...")
-    writer = NotionWriter.from_env()
-    page_ids = writer.insert_all(results, scrap_date=scrap_date)
+    try:
+        writer = NotionWriter.from_env()
+        page_ids = writer.insert_all(results, scrap_date=scrap_date)
+        logger.info("===== 완료: %d/%d건 기록 성공 =====", len(page_ids), len(results))
+    except ValueError as e:
+        # Secrets 미설정 시 크래시 대신 에러 로그만 출력
+        logger.error("[Notion] 환경변수 오류: %s", e)
+        logger.error("GitHub Secrets에 NOTION_API_KEY, NOTION_DATABASE_ID가 등록되어 있는지 확인하세요.")
+        sys.exit(1)
 
-    logger.info("===== 완료: %d/%d건 기록 성공 =====", len(page_ids), len(results))
+    # 스크래핑이 전부 실패한 경우 비정상 종료로 처리 (GitHub Actions에서 빨간 표시)
+    if success_count == 0:
+        logger.error("모든 단지 스크래핑 실패. Naver IP 차단 또는 네트워크 문제를 확인하세요.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
