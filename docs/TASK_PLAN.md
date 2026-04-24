@@ -11,6 +11,7 @@
 - [x] `src/scraper.py`: 단지 ID를 받아 매매/전세/월세 건수를 반환하는 클래스 구현
 - [x] `src/notion_client.py`: 데이터를 노션 DB 형식에 맞춰 insert하는 클래스 구현
 - [x] `main.py`: 전체 흐름 제어 및 에러 핸들링 로직 구현
+- [x] **스크롤 페이지네이션 수정:** `window.scrollTo` → `.item_list.item_list--article` 컨테이너 직접 스크롤 (20건 고정 → 최대 1,020건 수집)
 
 ## Phase 3: 배포 및 자동화 ✅
 - [x] `.github/workflows/daily_check.yml` 작성 (매일 오전 9시 KST 실행)

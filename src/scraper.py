@@ -35,10 +35,23 @@ BROWSER_CONTEXT_OPTIONS = {
 }
 
 BASE_COMPLEX_URL = "https://new.land.naver.com/complexes/{complex_id}"
-MAX_SCROLL_PAGES = 50   # 안전 상한 (1,000건)
+MAX_SCROLL_PAGES = 50    # 안전 상한 (1,000건)
 PAGE_TIMEOUT_MS = 60000  # 60초 (GitHub Actions 네트워크 지연 대응)
 MAX_RETRIES = 3          # 네트워크 오류 시 재시도 횟수
 RETRY_DELAY_S = 5        # 재시도 간격(초)
+
+# 아티클 리스트의 스크롤 컨테이너 CSS 셀렉터 (진단으로 확정)
+ARTICLE_LIST_SELECTOR = ".item_list.item_list--article"
+
+# 스크롤 JS: 컨테이너를 맨 아래로 내린다
+_SCROLL_JS = f"""
+    () => {{
+        const el = document.querySelector('{ARTICLE_LIST_SELECTOR}');
+        if (!el) return false;
+        el.scrollTop = el.scrollHeight;
+        return true;
+    }}
+"""
 
 
 @dataclass
@@ -103,7 +116,13 @@ async def _count_articles_by_trade(
     scroll_count = 0
     while is_more_data and scroll_count < MAX_SCROLL_PAGES:
         prev_total = sum(len(b.get("articleList", [])) for b in collected)
-        await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+
+        # window 대신 아티클 리스트 컨테이너를 직접 스크롤
+        scrolled = await page.evaluate(_SCROLL_JS)
+        if not scrolled:
+            logger.warning("[%s] %s 스크롤 컨테이너를 찾지 못함, 중단", complex_id, trade_name)
+            break
+
         await page.wait_for_timeout(2000)
         new_total = sum(len(b.get("articleList", [])) for b in collected)
 

@@ -21,7 +21,7 @@ from playwright.async_api import async_playwright, Response
 # 테스트에 사용할 단지 목록 (최대 10개까지 추가 가능)
 # {"id": "네이버 단지 ID", "name": "단지명"}
 COMPLEXES = [
-    {"id": "111515", "name": "힐스테이트 중동"},
+    {"id": "122109", "name": "힐스테이트 중동"},{"id": "17558", "name": "성지 리벨루스"}, 
 ]
 
 # 단일 테스트용 대표 단지 (COMPLEXES[0] 기반)
